@@ -13,8 +13,7 @@ public sealed class ReportService
     {
         var reportsDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Reports");
         Directory.CreateDirectory(reportsDir);
-        var fileName = $"Report_{DateTime.Now:yyyyMMdd_HHmmss}.txt";
-        var path = Path.Combine(reportsDir, fileName);
+        var path = Path.Combine(reportsDir, $"Report_{DateTime.Now:yyyyMMdd_HHmmss}.txt");
 
         var detections = _db.GetDetections(operationCode);
         var ops = _db.GetOperations();
@@ -35,7 +34,7 @@ public sealed class ReportService
         foreach (var o in ops)
         {
             sb.AppendLine($"  [{o.OperationCode}] {o.Region} | {o.Status} | مجاز: {o.AuthorizedBy}");
-            sb.AppendLine($"     شروع: {o.StartTime:yyyy-MM-dd HH:mm} | شناسایی: {o.DetectionCount} | مصرف: {o.TotalConsumption:F0} W");
+            sb.AppendLine($"     شروع: {o.StartTime:yyyy-MM-dd HH:mm} | شناسایی: {o.DetectionCount} | مصرف ثبت‌شده: {o.TotalConsumption:F0} W");
         }
         sb.AppendLine();
 
@@ -46,11 +45,14 @@ public sealed class ReportService
 
         foreach (var d in detections)
         {
-            sb.AppendLine($"• {d.IPAddress}:{d.Port} | {d.DeviceModel} | {d.EstimatedConsumption:F0}W");
-            sb.AppendLine($"  استان/شهر: {d.Province} / {d.City}");
-            sb.AppendLine($"  مشترک: {d.SubscriberName} | تلفن: {d.PhoneNumber} | ISP: {d.ISP}");
-            sb.AppendLine($"  وضعیت اقدام: {d.ActionStatus} | اطمینان: {d.Confidence:P0}");
+            sb.AppendLine($"• {d.IPAddress}:{d.Port}");
+            sb.AppendLine($"  نوع شواهد: {d.EvidenceType} | منبع داده: {d.DataSource} | وضعیت تطبیق: {d.MatchStatus}");
+            sb.AppendLine($"  مدل: {d.DeviceModel} | هش‌ریت: {d.HashRate} | توان: {d.EstimatedConsumption:F0} W");
+            sb.AppendLine($"  استان/شهر/نشانی: {d.Province} / {d.City} / {d.Street} | کدپستی: {d.PostalCode}");
+            sb.AppendLine($"  مشترک/مالک: {d.SubscriberName} | تلفن: {d.PhoneNumber} | ISP: {d.ISP} / {d.OperatorName}");
+            sb.AppendLine($"  وضعیت اقدام: {d.ActionStatus} | اطمینان مشاهده: {d.Confidence:P0} | مصنوعی: {(d.IsSynthetic ? "بله" : "خیر")}");
             sb.AppendLine($"  زمان شناسایی: {d.DetectionTime:yyyy-MM-dd HH:mm:ss}");
+            sb.AppendLine($"  توضیح: {d.ActionNotes}");
             sb.AppendLine();
         }
 
@@ -59,16 +61,15 @@ public sealed class ReportService
             sb.AppendLine($"  {prov}: {count} دستگاه — {power:F0} وات");
 
         sb.AppendLine();
+        sb.AppendLine("── هشدار اعتبار ──");
+        sb.AppendLine("وجود پورت باز یا پاسخ شبکه به‌تنهایی اثبات‌کننده مدل دستگاه، توان مصرفی، هویت مشترک، نشانی یا شماره تلفن نیست.");
+        sb.AppendLine("این موارد فقط در صورت ثبت منبع رسمی و مجاز (با شناسه سند) یا شاهد/حکم قانونی معتبرند.");
         sb.AppendLine("════════════════════════════════════════════════════════════════");
         sb.AppendLine("پایان گزارش — سند داخلی مجاز");
-        sb.AppendLine("════════════════════════════════════════════════════════════════");
 
         File.WriteAllText(path, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-
-        var id = Guid.NewGuid().ToString("N");
-        _db.SaveReportMeta(id, operationCode, "Text", generatedBy, path, detections.Count,
-            detections.Sum(d => d.EstimatedConsumption));
-
+        _db.SaveReportMeta(Guid.NewGuid().ToString("N"), operationCode, "Text", generatedBy, path,
+            detections.Count, detections.Sum(d => d.EstimatedConsumption));
         return path;
     }
 
@@ -80,15 +81,16 @@ public sealed class ReportService
         var detections = _db.GetDetections(operationCode);
 
         var sb = new StringBuilder();
-        sb.AppendLine("OperationID,OperationCode,IP,Port,Model,PowerW,Province,City,Subscriber,Phone,ISP,Status,Confidence,DetectionTime");
+        sb.AppendLine("OperationID,OperationCode,IP,Port,EvidenceType,DataSource,MatchStatus,Model,HashRate,PowerW,Province,City,Street,PostalCode,Subscriber,Phone,ISP,Operator,Status,Confidence,Synthetic,DetectionTime");
         foreach (var d in detections)
         {
             sb.AppendLine(string.Join(",",
-                Csv(d.OperationID), Csv(d.OperationCode), Csv(d.IPAddress), d.Port,
-                Csv(d.DeviceModel), d.EstimatedConsumption.ToString("F0"),
-                Csv(d.Province), Csv(d.City), Csv(d.SubscriberName), Csv(d.PhoneNumber),
-                Csv(d.ISP), Csv(d.ActionStatus), d.Confidence.ToString("F2"),
-                Csv(d.DetectionTime.ToString("yyyy-MM-dd HH:mm:ss"))));
+                Csv(d.OperationID), Csv(d.OperationCode), Csv(d.IPAddress), d.Port, Csv(d.EvidenceType),
+                Csv(d.DataSource), Csv(d.MatchStatus), Csv(d.DeviceModel), Csv(d.HashRate),
+                d.EstimatedConsumption.ToString("F0"), Csv(d.Province), Csv(d.City), Csv(d.Street),
+                Csv(d.PostalCode), Csv(d.SubscriberName), Csv(d.PhoneNumber), Csv(d.ISP),
+                Csv(d.OperatorName), Csv(d.ActionStatus), d.Confidence.ToString("F2"),
+                d.IsSynthetic ? "1" : "0", Csv(d.DetectionTime.ToString("yyyy-MM-dd HH:mm:ss"))));
         }
         File.WriteAllText(path, sb.ToString(), new UTF8Encoding(true));
         _db.SaveReportMeta(Guid.NewGuid().ToString("N"), operationCode, "CSV", generatedBy, path,
@@ -99,7 +101,7 @@ public sealed class ReportService
     private static string Csv(string? s)
     {
         s ??= "";
-        if (s.Contains(',') || s.Contains('"') || s.Contains('\n'))
+        if (s.Contains(',') || s.Contains('"') || s.Contains('\n') || s.Contains('\r'))
             return "\"" + s.Replace("\"", "\"\"") + "\"";
         return s;
     }

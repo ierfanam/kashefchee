@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using GovernmentMiningApp.Models;
 using GovernmentMiningApp.Services;
+using GovernmentMiningApp.Services.OfficialData;
 using GovernmentMiningApp.Ui;
 
 namespace GovernmentMiningApp.Forms;
@@ -10,6 +11,8 @@ public sealed class MainForm : Form
     private readonly DatabaseService _db;
     private readonly TrackingService _tracker;
     private readonly ReportService _reports;
+    private readonly DossierService _dossiers;
+    private readonly IOfficialIdentitySource _identitySource;
 
     private readonly Panel _content = new() { Dock = DockStyle.Fill, BackColor = UiTheme.Surface, Padding = new Padding(12) };
     private readonly Label _status = new();
@@ -22,15 +25,22 @@ public sealed class MainForm : Form
     private ComboBox? _opFilter;
     private ComboBox? _statusFilter;
     private TextBox? _ipList;
-    private CheckBox? _simMode;
     private TextBox? _scanRegion;
     private TextBox? _scanOpCode;
 
     public MainForm(DatabaseService db)
     {
         _db = db;
-        _tracker = new TrackingService(db);
+        var identityPath = Environment.GetEnvironmentVariable("GMA_IDENTITY_SOURCE")
+            ?? _db.GetAppSetting("IdentitySourcePath")
+            ?? "";
+        _identitySource = string.IsNullOrWhiteSpace(identityPath)
+            ? new UnconfiguredOfficialIdentitySource()
+            : new FileBackedOfficialIdentitySource(identityPath);
+
+        _tracker = new TrackingService(db, _identitySource);
         _reports = new ReportService(db);
+        _dossiers = new DossierService(db, _identitySource);
         _tracker.ProgressChanged += OnScanProgress;
 
         Text = "برنامه قانونی و مجوزدار سفارشی دولت — سیستم ردیابی ماینر";
@@ -79,7 +89,8 @@ public sealed class MainForm : Form
         var nav = new Panel { Dock = DockStyle.Right, Width = 210, BackColor = UiTheme.PrimaryDark, Padding = new Padding(8) };
         string[] items =
         {
-            "داشبورد", "عملیات", "شناسایی‌ها", "اسکن مجاز", "گزارش‌ها", "پرسنل", "تنظیمات"
+            "داشبورد", "عملیات", "شناسایی‌ها", "پرونده‌ها", "مجوزها", "شواهد",
+            "اسکن مجاز", "گزارش‌ها", "پرسنل", "تنظیمات"
         };
         int y = 12;
         foreach (var item in items)
@@ -128,6 +139,9 @@ public sealed class MainForm : Form
             case "داشبورد": ShowDashboard(); break;
             case "عملیات": ShowOperations(); break;
             case "شناسایی‌ها": ShowDetections(); break;
+            case "پرونده‌ها": OpenChild(new DossiersForm(_db, _identitySource)); break;
+            case "مجوزها": OpenChild(new LegalAuthorizationsForm(_db)); break;
+            case "شواهد": OpenChild(new EvidenceForm(_db)); break;
             case "اسکن مجاز": ShowScan(); break;
             case "گزارش‌ها": ShowReports(); break;
             case "پرسنل": ShowPersonnel(); break;
@@ -173,6 +187,16 @@ public sealed class MainForm : Form
         cards.Controls.Add(StatCard("مصرف (کیلووات)", stats.TotalPowerKw.ToString("F1"), Color.FromArgb(80, 60, 140)));
         cards.Controls.Add(StatCard("پرسنل فعال", stats.PersonnelCount.ToString(), Color.FromArgb(60, 100, 140)));
 
+        var notes = new Label
+        {
+            Text = $"پرونده کامل: {stats.CompleteDossiers} | مجوز فعال: {stats.ActiveAuthorizations} | شاهد: {stats.EvidenceCount} | داده مصنوعی: {stats.SyntheticDetections}",
+            Dock = DockStyle.Top,
+            Height = 30,
+            Padding = new Padding(12, 0, 12, 0),
+            ForeColor = UiTheme.TextMuted,
+            Font = new Font("Segoe UI", 9.5f)
+        };
+
         var regional = new DataGridView { Dock = DockStyle.Fill };
         UiTheme.StyleDataGrid(regional);
         regional.Columns.Add("Province", "استان");
@@ -193,6 +217,7 @@ public sealed class MainForm : Form
 
         _content.Controls.Add(regional);
         _content.Controls.Add(regTitle);
+        _content.Controls.Add(notes);
         _content.Controls.Add(cards);
         _content.Controls.Add(header);
         SetStatus("داشبورد به‌روز شد");
@@ -444,7 +469,7 @@ public sealed class MainForm : Form
             Dock = DockStyle.Top,
             Height = 320,
             ColumnCount = 2,
-            RowCount = 6,
+            RowCount = 5,
             RightToLeft = RightToLeft.Yes
         };
         form.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
@@ -454,11 +479,9 @@ public sealed class MainForm : Form
         _scanRegion = new TextBox { Dock = DockStyle.Fill, Text = "تهران" };
         _ipList = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, Height = 100 };
         _ipList.PlaceholderText = "هر خط یک IP (فقط اهداف مجاز و دارای حکم)";
-        _simMode = new CheckBox { Text = "حالت شبیه‌سازی آموزشی (بدون اسکن شبکه واقعی)", Checked = true, AutoSize = true };
 
         var ops = _db.GetOperations().Where(o => o.Status == "InProgress").Select(o => o.OperationCode).ToList();
-        if (ops.Count > 0) _scanOpCode.Text = ops[0];
-        else _scanOpCode.Text = "OP-DEMO-001";
+        _scanOpCode.Text = ops.Count > 0 ? ops[0] : "";
 
         form.Controls.Add(new Label { Text = "کد عملیات", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, 0);
         form.Controls.Add(_scanOpCode, 1, 0);
@@ -467,7 +490,13 @@ public sealed class MainForm : Form
         form.Controls.Add(new Label { Text = "IPهای مجاز", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, 2);
         form.Controls.Add(_ipList, 1, 2);
         form.SetRowSpan(_ipList, 2);
-        form.Controls.Add(_simMode, 1, 4);
+        form.Controls.Add(new Label
+        {
+            Text = "حالت عملیاتی: فقط مشاهده مجاز — بدون شبیه‌سازی و بدون استنتاج هویت",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleRight,
+            ForeColor = UiTheme.Danger
+        }, 1, 4);
 
         var btnRow = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 48, FlowDirection = FlowDirection.RightToLeft };
         var startBtn = new Button { Text = "شروع اسکن", Width = 140 };
@@ -476,7 +505,7 @@ public sealed class MainForm : Form
         UiTheme.StylePrimaryButton(startBtn);
         UiTheme.StyleSecondaryButton(localBtn);
         UiTheme.StyleDangerButton(stopBtn);
-        startBtn.Click += async (_, _) => await StartScanAsync(false);
+        startBtn.Click += async (_, _) => await StartScanAsync();
         localBtn.Click += async (_, _) => await StartLocalProbeAsync();
         stopBtn.Click += (_, _) => _scanCts?.Cancel();
         btnRow.Controls.Add(startBtn);
@@ -490,7 +519,7 @@ public sealed class MainForm : Form
             ForeColor = UiTheme.Danger,
             Font = new Font("Segoe UI", 9f),
             Text = "هشدار قانونی: اسکن واقعی فقط روی اهدافی مجاز است که حکم/مجوز رسمی دارند.\n" +
-                   "حالت شبیه‌سازی برای آموزش و تست بدون اتصال به شبکه خارجی است.\n" +
+                   "هویت/مالک/نشانی فقط از منبع رسمی پیکربندی‌شده (یا شاهد/حکم ثبت‌شده) خوانده می‌شود؛ در غیر این صورت Unresolved می‌ماند.\n" +
                    "پروب محلی فقط آدرس‌های IP همین رایانه را بررسی می‌کند."
         };
 
@@ -514,9 +543,9 @@ public sealed class MainForm : Form
         _content.Controls.Add(PageTitle("اسکن مجاز — ردیابی دستگاه"));
     }
 
-    private async Task StartScanAsync(bool forceLocal)
+    private async Task StartScanAsync()
     {
-        if (_scanOpCode == null || _scanRegion == null || _ipList == null || _simMode == null) return;
+        if (_scanOpCode == null || _scanRegion == null || _ipList == null) return;
         var op = _scanOpCode.Text.Trim();
         var region = _scanRegion.Text.Trim();
         if (string.IsNullOrWhiteSpace(op))
@@ -540,29 +569,27 @@ public sealed class MainForm : Form
         }
 
         var ips = _ipList.Lines.Select(l => l.Trim()).Where(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#")).ToList();
-        if (!_simMode.Checked && ips.Count == 0)
+        if (ips.Count == 0)
         {
-            MessageBox.Show("برای اسکن واقعی حداقل یک IP مجاز وارد کنید یا حالت شبیه‌سازی را فعال کنید.", "توجه");
+            MessageBox.Show("برای اسکن حداقل یک IP مجاز وارد کنید.", "توجه");
             return;
         }
 
-        if (!_simMode.Checked)
-        {
-            var confirm = MessageBox.Show(
-                "تأیید می‌کنید اسکن فقط روی اهداف دارای مجوز قانونی انجام می‌شود؟",
-                "تأیید قانونی", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-            if (confirm != DialogResult.Yes) return;
-        }
+        var confirm = MessageBox.Show(
+            "اسکن واقعی روی اهداف واردشده انجام خواهد شد.\n" +
+            "فقط اهداف دارای مجوز/حکم قانونی را وارد کنید.\n\nمجاز است؟",
+            "تأیید قانونی", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+        if (confirm != DialogResult.Yes) return;
 
         _scanCts = new CancellationTokenSource();
-        AppendScanLog($"شروع اسکن — عملیات {op} — منطقه {region} — شبیه‌سازی={_simMode.Checked}");
+        AppendScanLog($"شروع اسکن واقعی — عملیات {op} — منطقه {region} | منبع هویت: {_tracker.IdentitySourceName} (پیکربندی: {_tracker.IdentitySourceConfigured})");
         try
         {
             var results = await _tracker.RunAuthorizedScanAsync(
-                op, region, ips, Array.Empty<int>(), _simMode.Checked,
+                op, region, ips, Array.Empty<int>(),
                 AppSession.CurrentUser?.FullName ?? "سیستم", _scanCts.Token);
             AppendScanLog($"پایان: {results.Count} دستگاه ثبت شد.");
-            MessageBox.Show($"اسکن تکمیل شد.\nتعداد شناسایی: {results.Count}", "نتیجه", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show($"اسکن تکمیل شد.\nتعداد شناسایی: {results.Count}\n\nتوجه: مدل/توان/هویت فقط اگر از منبع رسمی یا شاهد ثبت‌شده تأیید شده باشد، در پرونده ثبت می‌شود.", "نتیجه", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (OperationCanceledException)
         {
@@ -830,5 +857,11 @@ public sealed class MainForm : Form
     private void SetStatus(string msg)
     {
         _status.Text = "✓ " + msg;
+    }
+
+    private void OpenChild(Form form)
+    {
+        form.StartPosition = FormStartPosition.CenterParent;
+        form.ShowDialog(this);
     }
 }

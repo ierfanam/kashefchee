@@ -1,0 +1,42 @@
+/workspace/app/obj/Release/net8.0-windows/GovernmentMiningApp.csproj.AssemblyReference.cache
+/workspace/app/obj/Release/net8.0-windows/GovernmentMiningApp.GeneratedMSBuildEditorConfig.editorconfig
+/workspace/app/obj/Release/net8.0-windows/GovernmentMiningApp.AssemblyInfoInputs.cache
+/workspace/app/obj/Release/net8.0-windows/GovernmentMiningApp.AssemblyInfo.cs
+/workspace/app/obj/Release/net8.0-windows/GovernmentMiningApp.csproj.CoreCompileInputs.cache
+/workspace/app/obj/Release/net8.0-windows/GovernmentMiningApp.sourcelink.json
+/workspace/app/bin/Release/net8.0-windows/Data/schema.sql
+/workspace/app/bin/Release/net8.0-windows/برنامه قانونی و مجوزدار سفارشی دولت
+/workspace/app/bin/Release/net8.0-windows/برنامه قانونی و مجوزدار سفارشی دولت.deps.json
+/workspace/app/bin/Release/net8.0-windows/برنامه قانونی و مجوزدار سفارشی دولت.runtimeconfig.json
+/workspace/app/bin/Release/net8.0-windows/برنامه قانونی و مجوزدار سفارشی دولت.dll
+/workspace/app/bin/Release/net8.0-windows/برنامه قانونی و مجوزدار سفارشی دولت.pdb
+/workspace/app/bin/Release/net8.0-windows/Microsoft.Data.Sqlite.dll
+/workspace/app/bin/Release/net8.0-windows/SQLitePCLRaw.batteries_v2.dll
+/workspace/app/bin/Release/net8.0-windows/SQLitePCLRaw.core.dll
+/workspace/app/bin/Release/net8.0-windows/SQLitePCLRaw.provider.e_sqlite3.dll
+/workspace/app/bin/Release/net8.0-windows/runtimes/browser-wasm/nativeassets/net8.0/e_sqlite3.a
+/workspace/app/bin/Release/net8.0-windows/runtimes/linux-arm/native/libe_sqlite3.so
+/workspace/app/bin/Release/net8.0-windows/runtimes/linux-arm64/native/libe_sqlite3.so
+/workspace/app/bin/Release/net8.0-windows/runtimes/linux-armel/native/libe_sqlite3.so
+/workspace/app/bin/Release/net8.0-windows/runtimes/linux-mips64/native/libe_sqlite3.so
+/workspace/app/bin/Release/net8.0-windows/runtimes/linux-musl-arm/native/libe_sqlite3.so
+/workspace/app/bin/Release/net8.0-windows/runtimes/linux-musl-arm64/native/libe_sqlite3.so
+/workspace/app/bin/Release/net8.0-windows/runtimes/linux-musl-x64/native/libe_sqlite3.so
+/workspace/app/bin/Release/net8.0-windows/runtimes/linux-ppc64le/native/libe_sqlite3.so
+/workspace/app/bin/Release/net8.0-windows/runtimes/linux-s390x/native/libe_sqlite3.so
+/workspace/app/bin/Release/net8.0-windows/runtimes/linux-x64/native/libe_sqlite3.so
+/workspace/app/bin/Release/net8.0-windows/runtimes/linux-x86/native/libe_sqlite3.so
+/workspace/app/bin/Release/net8.0-windows/runtimes/maccatalyst-arm64/native/libe_sqlite3.dylib
+/workspace/app/bin/Release/net8.0-windows/runtimes/maccatalyst-x64/native/libe_sqlite3.dylib
+/workspace/app/bin/Release/net8.0-windows/runtimes/osx-arm64/native/libe_sqlite3.dylib
+/workspace/app/bin/Release/net8.0-windows/runtimes/osx-x64/native/libe_sqlite3.dylib
+/workspace/app/bin/Release/net8.0-windows/runtimes/win-arm/native/e_sqlite3.dll
+/workspace/app/bin/Release/net8.0-windows/runtimes/win-arm64/native/e_sqlite3.dll
+/workspace/app/bin/Release/net8.0-windows/runtimes/win-x64/native/e_sqlite3.dll
+/workspace/app/bin/Release/net8.0-windows/runtimes/win-x86/native/e_sqlite3.dll
+/workspace/app/obj/Release/net8.0-windows/Governme.84A4031C.Up2Date
+/workspace/app/obj/Release/net8.0-windows/برنامه قانونی و مجوزدار سفارشی دولت.dll
+/workspace/app/obj/Release/net8.0-windows/refint/برنامه قانونی و مجوزدار سفارشی دولت.dll
+/workspace/app/obj/Release/net8.0-windows/برنامه قانونی و مجوزدار سفارشی دولت.pdb
+/workspace/app/obj/Release/net8.0-windows/GovernmentMiningApp.genruntimeconfig.cache
+/workspace/app/obj/Release/net8.0-windows/ref/برنامه قانونی و مجوزدار سفارشی دولت.dll

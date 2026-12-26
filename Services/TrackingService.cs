@@ -1,16 +1,23 @@
+using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
 using GovernmentMiningApp.Models;
+using GovernmentMiningApp.Services.OfficialData;
 
 namespace GovernmentMiningApp.Services;
 
 /// <summary>
-/// سرویس ردیابی مجاز: فقط اهداف صریحاً واردشده توسط کاربر مجاز اسکن می‌شوند.
-/// حالت شبیه‌سازی برای آموزش و تست بدون اتصال شبکه.
+/// Authorized network observation service. Only explicitly supplied targets are
+/// probed. A TCP open port is an observation, not proof of device model, power,
+/// operator or subscriber identity. Identity/owner data is accepted only from a
+/// configured official source and is stored with its provenance.
 /// </summary>
 public sealed class TrackingService
 {
     private readonly DatabaseService _db;
+    private readonly IOfficialIdentitySource _identitySource;
 
     public static readonly int[] MinerPorts =
     {
@@ -18,98 +25,133 @@ public sealed class TrackingService
         8888, 9332, 9333, 9999, 14433, 14444, 18080, 19332, 19333
     };
 
-    public static readonly MinerProfile[] KnownMiners =
-    {
-        new() { Key = "S19Pro", Name = "Antminer S19 Pro", HashRate = "110TH/s", PowerWatts = 1450 },
-        new() { Key = "S19", Name = "Antminer S19", HashRate = "95TH/s", PowerWatts = 1326 },
-        new() { Key = "L7", Name = "Antminer L7", HashRate = "9.5GH/s", PowerWatts = 3425 },
-        new() { Key = "M50", Name = "Whatsminer M50", HashRate = "112TH/s", PowerWatts = 3418 },
-        new() { Key = "A1366", Name = "Canaan A1366", HashRate = "70TH/s", PowerWatts = 3250 },
-        new() { Key = "KAS", Name = "IceRiver KAS", HashRate = "4.7PH/s", PowerWatts = 3600 },
-        new() { Key = "E9", Name = "Antminer E9", HashRate = "2.4GH/s", PowerWatts = 2400 },
-        new() { Key = "GPU", Name = "GPU Mining Rig", HashRate = "Variable", PowerWatts = 1500 }
-    };
-
-    private static readonly string[] Provinces =
-    {
-        "تهران", "خراسان رضوی", "اصفهان", "فارس", "خوزستان", "آذربایجان شرقی",
-        "مازندران", "کرمان", "گیلان", "البرز", "یزد", "همدان"
-    };
-
-    private static readonly string[] Isps =
-    {
-        "MCI (همراه‌اول)", "ایرانسل", "رایتل", "مخابرات ایران (TCI)", "شاتل", "آسیاتک"
-    };
-
     public event EventHandler<ScanProgressEventArgs>? ProgressChanged;
 
-    public TrackingService(DatabaseService db) => _db = db;
+    public TrackingService(DatabaseService db, IOfficialIdentitySource? identitySource = null)
+    {
+        _db = db;
+        _identitySource = identitySource ?? new UnconfiguredOfficialIdentitySource();
+    }
+
+    public string IdentitySourceName => _identitySource.SourceName;
+    public bool IdentitySourceConfigured => _identitySource.IsConfigured;
 
     public async Task<List<DetectedDevice>> RunAuthorizedScanAsync(
         string operationCode,
         string region,
         IReadOnlyList<string> targetIps,
         IReadOnlyList<int> ports,
-        bool simulationMode,
         string authorizedBy,
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(operationCode))
             throw new ArgumentException("کد عملیاتی الزامی است.");
-        if (targetIps.Count == 0 && !simulationMode)
-            throw new ArgumentException("لیست IP هدف خالی است. برای اسکن واقعی حداقل یک IP وارد کنید.");
+        if (!AppSession.IsAuthenticated)
+            throw new UnauthorizedAccessException("اسکن فقط برای کاربر احراز‌شده مجاز است.");
+        if (targetIps.Count == 0)
+            throw new ArgumentException("لیست IP هدف خالی است.");
 
         var start = DateTime.Now;
         var found = new List<DetectedDevice>();
         var portsToUse = ports.Count > 0 ? ports.ToArray() : MinerPorts;
-        var rnd = new Random();
+        var total = targetIps.Count * portsToUse.Length;
+        var scanned = 0;
 
-        if (simulationMode)
+        foreach (var raw in targetIps)
         {
-            var simCount = rnd.Next(3, 12);
-            for (int i = 0; i < simCount; i++)
+            ct.ThrowIfCancellationRequested();
+            if (!IPAddress.TryParse(raw.Trim(), out var parsed) || parsed.AddressFamily != AddressFamily.InterNetwork)
             {
-                ct.ThrowIfCancellationRequested();
-                await Task.Delay(180, ct);
-                var miner = KnownMiners[rnd.Next(KnownMiners.Length)];
-                var device = BuildDevice(operationCode, region, SimulateIp(rnd), portsToUse[rnd.Next(portsToUse.Length)], miner, rnd, 0.72 + rnd.NextDouble() * 0.25);
-                found.Add(device);
-                _db.SaveDetection(device);
-                Report(i + 1, simCount, found.Count, $"شبیه‌سازی شناسایی {device.IPAddress}:{device.Port}");
+                scanned += portsToUse.Length;
+                Report(scanned, total, found.Count, $"نشانی نامعتبر: {raw}");
+                continue;
             }
-        }
-        else
-        {
-            int total = targetIps.Count * portsToUse.Length;
-            int scanned = 0;
-            foreach (var ip in targetIps)
+
+            foreach (var port in portsToUse)
             {
                 ct.ThrowIfCancellationRequested();
-                if (!IsValidIp(ip)) { scanned += portsToUse.Length; continue; }
-
-                foreach (var port in portsToUse)
+                scanned++;
+                if (!await IsPortOpenAsync(parsed, port, 600, ct))
                 {
-                    ct.ThrowIfCancellationRequested();
-                    scanned++;
-                    var open = await IsPortOpenAsync(ip, port, 600, ct);
-                    if (open)
-                    {
-                        var miner = GuessMiner(port, rnd);
-                        var conf = 0.55 + rnd.NextDouble() * 0.35;
-                        var device = BuildDevice(operationCode, region, ip, port, miner, rnd, conf);
-                        found.Add(device);
-                        _db.SaveDetection(device);
-                    }
-                    if (scanned % 3 == 0 || scanned == total)
-                        Report(scanned, total, found.Count, $"بررسی {ip}:{port}");
+                    Report(scanned, total, found.Count, $"بررسی {parsed}:{port}");
+                    continue;
                 }
+
+                var observedAt = DateTime.UtcNow;
+                var banner = await TryReadBannerAsync(parsed, port, 450, ct);
+                var detection = BuildObservation(operationCode, region, parsed, port, authorizedBy, banner);
+
+                if (_identitySource.IsConfigured)
+                {
+                    var identity = await _identitySource.ResolveAsync(parsed.ToString(), observedAt, operationCode, ct);
+                    if (identity != null)
+                        ApplyIdentity(detection, identity, authorizedBy);
+                    else
+                        detection.ActionNotes += " منبع رسمی هویت برای این نشانی پاسخ نداد؛ هویت استنتاج نشد.";
+                }
+                else
+                {
+                    detection.DataSource = "NotConfigured";
+                    detection.ActionNotes += " منبع رسمی هویت پیکربندی نشده است؛ هیچ اطلاعات هویتی استنتاج یا تولید نشد.";
+                }
+
+                _db.SaveDetection(detection);
+                found.Add(detection);
+
+                if (banner.Length > 0)
+                {
+                    _db.AddEvidence(new EvidenceRecord
+                    {
+                        OperationID = detection.OperationID,
+                        EvidenceType = "PortBanner",
+                        IPAddress = detection.IPAddress,
+                        Port = port,
+                        Value = banner,
+                        Details = $"{{\"family\":\"IPv4\",\"port\":{port},\"bytes\":{banner.Length}}}",
+                        Source = "NetworkProbe",
+                        SourceRecordId = null,
+                        ObservedAt = observedAt,
+                        CapturedBy = authorizedBy,
+                        Confidence = 1,
+                        MatchStatus = "Observation",
+                        IsSynthetic = false,
+                        Notes = "توپ‌لیت اولیه سرویس؛ بدون فرض مربوط به مدل دستگاه."
+                    });
+                }
+
+                _db.AddEvidence(new EvidenceRecord
+                {
+                    OperationID = detection.OperationID,
+                    EvidenceType = "TcpObservation",
+                    IPAddress = detection.IPAddress,
+                    Port = port,
+                    Value = "connection established",
+                    Details = $"{{\"ip\":\"{detection.IPAddress}\",\"port\":{port},\"observedUtc\":\"{observedAt:O}\"}}",
+                    Source = "NetworkProbe",
+                    SourceRecordId = null,
+                    ObservedAt = observedAt,
+                    CapturedBy = authorizedBy,
+                    Confidence = 1,
+                    MatchStatus = "Observation",
+                    IsSynthetic = false,
+                    Notes = "مشاهده وضعیت اتصال؛ تضمین‌کننده مدل/توان/هویت نیست."
+                });
+
+                Report(scanned, total, found.Count, $"مشاهده واقعی {parsed}:{port}");
             }
         }
 
-        var end = DateTime.Now;
-        _db.SaveScanHistory(operationCode, simulationMode ? "Simulation" : "AuthorizedScan",
-            start, end, simulationMode ? found.Count : targetIps.Count * portsToUse.Length, found.Count,
-            $"مجاز‌کننده: {authorizedBy} | منطقه: {region}");
+        _db.SaveScanHistory(operationCode, "AuthorizedScan", start, DateTime.Now, total, found.Count,
+            $"مجازکننده: {authorizedBy} | منطقه: {region} | منبع هویت: {_identitySource.SourceName} | پیکربندی: {_identitySource.IsConfigured}");
+
+        _db.AddAudit(new AuditEntry
+        {
+            EventType = "AuthorizedScanCompleted",
+            EntityType = "Operation",
+            EntityID = operationCode,
+            Actor = authorizedBy,
+            Details = $"پرسش: {total} | یافته: {found.Count} | منبع هویت: {_identitySource.SourceName}"
+        });
 
         Report(100, 100, found.Count, "اسکن تکمیل شد");
         return found;
@@ -117,60 +159,59 @@ public sealed class TrackingService
 
     public async Task<List<DetectedDevice>> QuickLocalProbeAsync(string operationCode, string region, CancellationToken ct = default)
     {
-        var localIps = GetLocalIpv4Addresses();
-        if (localIps.Count == 0)
-            localIps.Add("127.0.0.1");
+        if (!AppSession.IsAuthenticated)
+            throw new UnauthorizedAccessException("پروب محلی فقط برای کاربر احراز‌شده مجاز است.");
 
-        // فقط چند پورت رایج روی آدرس‌های محلی همین سیستم — بدون اسکن شبکه خارجی
+        var localIps = GetLocalIpv4Addresses();
+        if (localIps.Count == 0) localIps.Add("127.0.0.1");
         var ports = new[] { 3333, 4028, 8333, 9332, 8080 };
-        return await RunAuthorizedScanAsync(operationCode, region, localIps, ports, false,
+        return await RunAuthorizedScanAsync(operationCode, region, localIps, ports,
             AppSession.CurrentUser?.FullName ?? "سیستم", ct);
     }
 
-    private DetectedDevice BuildDevice(string opCode, string region, string ip, int port, MinerProfile miner, Random rnd, double conf)
+    private static DetectedDevice BuildObservation(
+        string opCode,
+        string region,
+        IPAddress ip,
+        int port,
+        string authorizedBy,
+        string banner)
     {
-        var prov = string.IsNullOrWhiteSpace(region) ? Provinces[rnd.Next(Provinces.Length)] : region;
         return new DetectedDevice
         {
             OperationID = Guid.NewGuid().ToString("N"),
             OperationCode = opCode,
-            IPAddress = ip,
+            IPAddress = ip.ToString(),
             Port = port,
-            LocationLatitude = 32.0 + rnd.NextDouble() * 5,
-            LocationLongitude = 48.0 + rnd.NextDouble() * 8,
-            Province = prov,
-            City = prov == "تهران" ? "تهران" : "مرکز استان",
-            Street = $"خیابان نمونه {rnd.Next(1, 200)}",
-            PostalCode = rnd.Next(100000000, 999999999).ToString(),
-            SubscriberName = $"مشترک-{rnd.Next(1000, 9999)}",
-            PhoneNumber = $"09{rnd.Next(10, 39)}{rnd.Next(10000000, 99999999)}",
-            ISP = Isps[rnd.Next(Isps.Length)],
-            OperatorName = Isps[rnd.Next(Isps.Length)],
-            DeviceModel = miner.Name,
-            HashRate = miner.HashRate,
-            EstimatedConsumption = miner.PowerWatts,
+            Province = "",
+            City = "",
+            Street = "",
+            PostalCode = "",
+            SubscriberName = "",
+            PhoneNumber = "",
+            ISP = "",
+            OperatorName = "",
+            DeviceModel = "تأیید نشده",
+            HashRate = "تأیید نشده",
+            EstimatedConsumption = 0,
             DetectionTime = DateTime.Now,
             ActionStatus = "منتظر‌دستورالعمل",
-            Confidence = Math.Round(conf, 2)
+            Confidence = 1,
+            EvidenceType = "NetworkObservation",
+            DataSource = "NetworkProbe",
+            MatchStatus = "Unresolved",
+            IsSynthetic = false,
+            CreatedBy = authorizedBy,
+            ActionNotes = string.IsNullOrWhiteSpace(region)
+                ? $"اتصال TCP روی {ip}:{port} مشاهده شد. این مشاهده به‌تنهایی مدل دستگاه، توان، مالک یا نشانی را اثبات نمی‌کند."
+                : $"اتصال TCP روی {ip}:{port} در منطقه {region} مشاهده شد. این مشاهده به‌تنهایی مدل دستگاه، توان، مالک یا نشانی را اثبات نمی‌کند."
         };
     }
 
-    private static MinerProfile GuessMiner(int port, Random rnd)
-    {
-        if (port is 3333 or 14433) return KnownMiners[0];
-        if (port is 4028) return KnownMiners[1];
-        if (port is 8545) return KnownMiners[6];
-        return KnownMiners[rnd.Next(KnownMiners.Length)];
-    }
+    private void ApplyIdentity(DetectedDevice detection, OfficialIdentityRecord identity, string authorizedBy)
+        => IdentityApplier.Apply(_db, detection, identity, _identitySource.SourceName, authorizedBy);
 
-    private static string SimulateIp(Random rnd) =>
-        $"{rnd.Next(1, 223)}.{rnd.Next(0, 255)}.{rnd.Next(0, 255)}.{rnd.Next(1, 254)}";
-
-    private static bool IsValidIp(string ip) =>
-        System.Net.IPAddress.TryParse(ip.Trim(), out var addr) &&
-        addr.AddressFamily == AddressFamily.InterNetwork;
-
-    private static async Task<bool> IsPortOpenAsync(string ip, int port, int timeoutMs, CancellationToken ct)
+    private static async Task<string> TryReadBannerAsync(IPAddress ip, int port, int timeoutMs, CancellationToken ct)
     {
         try
         {
@@ -178,6 +219,28 @@ public sealed class TrackingService
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
             linked.CancelAfter(timeoutMs);
             await client.ConnectAsync(ip, port, linked.Token);
+            client.ReceiveTimeout = timeoutMs;
+            var buffer = new byte[1024];
+            var received = await client.Client.ReceiveAsync(buffer, SocketFlags.None, linked.Token);
+            if (received <= 0) return "";
+            var text = Encoding.UTF8.GetString(buffer, 0, received);
+            var clean = text.Trim().Replace("\r", " ").Replace("\n", " ");
+            return clean[..Math.Min(500, clean.Length)];
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static async Task<bool> IsPortOpenAsync(IPAddress address, int port, int timeoutMs, CancellationToken ct)
+    {
+        try
+        {
+            using var client = new TcpClient();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(timeoutMs);
+            await client.ConnectAsync(address, port, timeout.Token);
             return client.Connected;
         }
         catch
@@ -188,7 +251,7 @@ public sealed class TrackingService
 
     private static List<string> GetLocalIpv4Addresses()
     {
-        var list = new List<string> { "127.0.0.1" };
+        var list = new List<string>();
         try
         {
             foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
@@ -196,11 +259,9 @@ public sealed class TrackingService
                 if (ni.OperationalStatus != OperationalStatus.Up) continue;
                 foreach (var ua in ni.GetIPProperties().UnicastAddresses)
                 {
-                    if (ua.Address.AddressFamily == AddressFamily.InterNetwork)
-                    {
-                        var s = ua.Address.ToString();
-                        if (!list.Contains(s)) list.Add(s);
-                    }
+                    if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                    var s = ua.Address.ToString();
+                    if (!list.Contains(s)) list.Add(s);
                 }
             }
         }

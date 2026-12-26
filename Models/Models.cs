@@ -21,6 +21,7 @@ public class DetectedDevice
     public int Port { get; set; }
     public double? LocationLatitude { get; set; }
     public double? LocationLongitude { get; set; }
+    public double? LocationAccuracy { get; set; }
     public string Province { get; set; } = "";
     public string City { get; set; } = "";
     public string Street { get; set; } = "";
@@ -33,8 +34,17 @@ public class DetectedDevice
     public string HashRate { get; set; } = "";
     public double EstimatedConsumption { get; set; }
     public DateTime DetectionTime { get; set; }
+    public string EvidenceType { get; set; } = "NetworkObservation";
+    public string DataSource { get; set; } = "Unknown";
+    public string? SourceRecordId { get; set; }
+    public DateTime? SourceQueriedAt { get; set; }
+    public string MatchStatus { get; set; } = "Unresolved";
+    public string? EvidenceId { get; set; }
+    public bool IsSynthetic { get; set; }
+    public string? CreatedBy { get; set; }
     public string ActionStatus { get; set; } = "منتظر‌دستورالعمل";
     public string ActionType { get; set; } = "";
+    public string ActionTimestamp { get; set; } = "";
     public string ActionEnforcedBy { get; set; } = "";
     public string ActionNotes { get; set; } = "";
     public double Confidence { get; set; }
@@ -62,6 +72,10 @@ public class DashboardStats
     public int SeizedDevices { get; set; }
     public double TotalPowerKw { get; set; }
     public int PersonnelCount { get; set; }
+    public int CompleteDossiers { get; set; }
+    public int ActiveAuthorizations { get; set; }
+    public int SyntheticDetections { get; set; }
+    public int EvidenceCount { get; set; }
 }
 
 public class MinerProfile
