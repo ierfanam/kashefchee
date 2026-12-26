@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyDescriptionAttribute("سیستم مدیریت عملیات ردیابی و ثبت دستگاه‌های ماینر — نسخه دولتی")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+e336fe3c9bae82fc70aaa0303d5b4d173acd3947")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+cf601aedda398d7e0c7e725de18b41daa3553121")]
 [assembly: System.Reflection.AssemblyProductAttribute("برنامه قانونی و مجوزدار سفارشی دولت")]
 [assembly: System.Reflection.AssemblyTitleAttribute("برنامه قانونی و مجوزدار سفارشی دولت")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
